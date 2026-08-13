@@ -10,7 +10,7 @@ export class PersonAuditTable {
   personId!: string;
 
   @Column({ type: 'uuid', index: true })
-  ownerId!: string;
+  trustedGroupId!: string;
 
   @CreateDateColumn({ default: () => 'clock_timestamp()', index: true })
   deletedAt!: Generated<Timestamp>;
