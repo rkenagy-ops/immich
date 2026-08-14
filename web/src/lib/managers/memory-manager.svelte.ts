@@ -1,4 +1,11 @@
-import { deleteMemory, type MemoryResponseDto, removeMemoryAssets, searchMemories, updateMemory } from '@immich/sdk';
+import {
+  deleteMemory,
+  type MemoryResponseDto,
+  removeMemoryAssets,
+  searchMemories,
+  updateMemory,
+  memoriesStatistics,
+} from '@immich/sdk';
 import { DateTime } from 'luxon';
 import { authManager } from '$lib/managers/auth-manager.svelte';
 import { eventManager } from '$lib/managers/event-manager.svelte';
@@ -19,8 +26,15 @@ export type MemoryAsset = MemoryIndex & {
   nextMemory?: MemoryResponseDto;
 };
 
+const PAGE_SIZE = 250;
+
 class MemoryManager {
-  #loading: Promise<void> | undefined;
+  #loading = $state<Promise<void>>();
+  #filters: Parameters<typeof searchMemories>[0] | undefined;
+  #hasNextPage: boolean = true;
+  #page: number = 1;
+  #total: number | undefined = $state();
+  #queued: boolean = false;
 
   constructor() {
     eventManager.on({
@@ -36,7 +50,17 @@ class MemoryManager {
     this.scheduleHourlyRefresh();
   }
 
-  ready() {
+  get filters() {
+    return this.#filters;
+  }
+
+  set filters(filters) {
+    this.#filters = filters;
+    this.clearCache();
+    void this.loadNextPage();
+  }
+
+  refresh() {
     return this.initialize();
   }
 
@@ -116,22 +140,64 @@ class MemoryManager {
     }
   }
 
+  loadNextPage() {
+    if (this.#hasNextPage) {
+      if (this.#loading === undefined) {
+        this.#loading = this.load(this.#page++);
+      } else {
+        this.#queued = true;
+      }
+    }
+  }
+
+  get hasNextPage() {
+    return this.#hasNextPage;
+  }
+
+  get total() {
+    return this.#total;
+  }
+
+  get loading() {
+    return this.#loading;
+  }
+
   private clearCache() {
     this.#loading = undefined;
+    this.#hasNextPage = true;
+    this.#page = 1;
+    this.#total = undefined;
     this.memories = [];
   }
 
   private initialize() {
     if (!this.#loading) {
-      this.#loading = this.load();
+      this.#loading = this.load(this.#page++);
     }
 
     return this.#loading;
   }
 
-  private async load() {
-    const memories = await searchMemories({ $for: DateTime.now().toFormat('yyyy-MM-dd') });
-    this.memories = memories.filter((memory) => memory.assets.length > 0);
+  private async load(page: number) {
+    if (this.#filters === undefined) {
+      return;
+    }
+    const items = await searchMemories({ size: PAGE_SIZE, ...this.#filters, page });
+    this.memories.push(...items);
+
+    if (this.#total === undefined) {
+      const { total } = await memoriesStatistics(this.#filters);
+      this.#total = total;
+    }
+
+    this.#hasNextPage = this.memories.length < this.#total;
+    this.#loading = undefined;
+
+    if (this.#queued) {
+      this.#queued = false;
+      this.#loading = this.load(this.#page++);
+      await this.#loading;
+    }
   }
 
   private scheduleHourlyRefresh() {
@@ -145,12 +211,19 @@ class MemoryManager {
     const initialDelay = nextEvent.diff(now).as('milliseconds');
 
     setTimeout(() => {
-      this.#loading = this.load();
+      if (this.#page <= 2) {
+        this.clearCache();
+        this.loadNextPage();
+      }
 
       // Schedule subsequent events hourly
       setInterval(
         () => {
-          this.#loading = this.load();
+          if (this.#page > 2) {
+            return;
+          }
+          this.clearCache();
+          this.loadNextPage();
         },
         60 * 60 * 1000,
       );
