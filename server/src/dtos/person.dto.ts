@@ -147,6 +147,8 @@ const AssetFaceDeleteSchema = z
 const PersonStatisticsResponseSchema = z
   .object({
     assets: z.int().describe('Number of assets'),
+    ownedAssets: z.int().describe('Number of assets owned by the current user'),
+    sharedAssets: z.int().describe('Number of assets owned by other users, visible through shared albums'),
   })
   .meta({ id: 'PersonStatisticsResponseDto' });
 
@@ -173,7 +175,7 @@ export class PeopleResponseDto extends createZodDto(PeopleResponseSchema) {}
 
 export function mapPerson(person: MaybeDehydrated<Person>): PersonResponseDto {
   return {
-    id: person.id,
+    id: person.personGroupId,
     name: person.name,
     birthDate: asDateString(person.birthDate),
     thumbnailPath: person.thumbnailPath,
@@ -215,6 +217,6 @@ export function mapFaces(
 ): AssetFaceResponseDto {
   return {
     ...mapFacesWithoutPerson(face, edits, assetDimensions),
-    person: face.person?.ownerId === auth.user.id ? mapPerson(face.person) : null,
+    person: face.person ? mapPerson(face.person) : null,
   };
 }
